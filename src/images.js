@@ -29,10 +29,22 @@ export function mermaidDisplayWidth(width, height) {
 }
 
 export function mermaidDisplayStyle(width, height) {
-  const displayWidth = mermaidDisplayWidth(width, height)
+  return responsiveImageStyle(mermaidDisplayWidth(width, height))
+}
+
+function responsiveImageStyle(displayWidth) {
   // 微信 PC 端会用 .wxw-img { width: 100% !important } 覆盖普通限宽。
   // 内联 !important 和 width 属性共同作为微信编辑器与不同客户端的兼容层。
   return `width:${displayWidth}px!important;max-width:100%!important;height:auto!important;`
+}
+
+export function articleImageDisplayWidth(width, height, requestedWidth) {
+  if (requestedWidth !== undefined && (!Number.isFinite(requestedWidth) || requestedWidth < 160 || requestedWidth > 900)) {
+    throw new Error('image_widths 中的图片宽度必须是 160–900 之间的数字')
+  }
+  const ratio = width > 0 && height > 0 ? width / height : 1
+  const preferred = requestedWidth ?? (ratio < 0.8 ? 320 : ratio < 1.2 ? 440 : 540)
+  return Math.min(preferred, width || preferred)
 }
 
 async function downloadRemoteImage(source, outputDir, fetchImpl = globalThis.fetch) {
@@ -85,6 +97,10 @@ export async function normalizeImage(inputPath, outputDir, kind = 'article') {
 
 export async function processHtmlImages(html, options) {
   const $ = cheerio.load(`<main>${html}</main>`, null, false)
+  const maxWidth = options.inlineImageMaxWidth
+  if (maxWidth != null && (!Number.isSafeInteger(maxWidth) || maxWidth <= 0)) {
+    throw new Error('inline_image_max_width 必须是正整数（单位 px）')
+  }
   const uploaded = new Map()
 
   for (const node of $('img').toArray()) {
@@ -95,6 +111,20 @@ export async function processHtmlImages(html, options) {
       ? await downloadRemoteImage(source, options.outputDir, options.fetch)
       : resolveImagePath(source, options.articleDir)
     const normalized = await normalizeImage(localPath, options.outputDir, 'article')
+    const { width, height } = await sharp(normalized).metadata()
+    const diagram = image.attr('data-type') === 'mermaid'
+    const constrained = !diagram && maxWidth != null && image.parent().is('p') && image.parent().contents().length === 1
+    let displayWidth
+    if (diagram) {
+      displayWidth = mermaidDisplayWidth(width, height)
+    } else {
+      const requested = options.imageWidths?.[source] ?? options.imageWidths?.[decodeURIComponent(source)]
+      displayWidth = constrained && requested === undefined
+        ? Math.min(maxWidth, width)
+        : articleImageDisplayWidth(width, height, requested)
+      if (constrained) displayWidth = Math.min(displayWidth, maxWidth)
+    }
+
     let replacement = uploaded.get(normalized)
 
     if (!replacement) {
@@ -104,14 +134,13 @@ export async function processHtmlImages(html, options) {
       uploaded.set(normalized, replacement)
     }
     image.attr('src', replacement)
-    if (image.attr('data-type') === 'mermaid') {
-      const metadata = await sharp(normalized).metadata()
-      const displayWidth = mermaidDisplayWidth(metadata.width, metadata.height)
-      const responsiveStyle = mermaidDisplayStyle(metadata.width, metadata.height)
-      const currentStyle = image.attr('style') || ''
-      image.attr('width', String(displayWidth))
-      image.attr('style', `${currentStyle}${currentStyle && !currentStyle.endsWith(';') ? ';' : ''}${responsiveStyle}`)
+    if (constrained) {
+      // 微信可能强制图片撑满父容器，同时约束独立图片的外框与图片本身。
+      image.wrap(`<span style="display:block;width:100%;max-width:${displayWidth}px!important;margin:0 auto;"></span>`)
     }
+    const currentStyle = image.attr('style') || ''
+    image.attr('width', String(displayWidth))
+    image.attr('style', `${currentStyle}${currentStyle && !currentStyle.endsWith(';') ? ';' : ''}${responsiveImageStyle(displayWidth)}`)
   }
 
   return { html: $('main').html(), images: [...uploaded.keys()] }

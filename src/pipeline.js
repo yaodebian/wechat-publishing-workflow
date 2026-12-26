@@ -37,6 +37,8 @@ export async function publishArticle(articlePath, config, options = {}) {
   const client = options.client || new WeChatClient(config)
   const processed = await processHtmlImages(rendered, {
     articleDir: article.baseDir,
+    imageWidths: article.imageWidths,
+    inlineImageMaxWidth: article.inlineImageMaxWidth,
     outputDir: normalizedDir,
     dryRun: options.dryRun,
     upload: (filePath) => client.uploadArticleImage(filePath)

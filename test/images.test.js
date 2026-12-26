@@ -4,7 +4,42 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import sharp from 'sharp'
-import { mermaidDisplayStyle, mermaidDisplayWidth, processHtmlImages } from '../src/images.js'
+import { articleImageDisplayWidth, mermaidDisplayStyle, mermaidDisplayWidth, processHtmlImages } from '../src/images.js'
+
+test('caps screenshots on desktop and honors explicit widths without upscaling', async () => {
+  assert.equal(articleImageDisplayWidth(1200, 2400), 320)
+  assert.equal(articleImageDisplayWidth(1600, 900), 540)
+  assert.equal(articleImageDisplayWidth(200, 100, 360), 200)
+  assert.throws(() => articleImageDisplayWidth(1200, 900, '100%'), /image_widths/)
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wechat-screenshot-width-'))
+  await sharp({ create: { width: 1000, height: 1600, channels: 3, background: '#ffffff' } }).png().toFile(path.join(dir, '授权.png'))
+  const result = await processHtmlImages('<p><img src="./%E6%8E%88%E6%9D%83.png"></p>', {
+    articleDir: dir, outputDir: path.join(dir, 'preview'), dryRun: true,
+    imageWidths: { './授权.png': 360 }
+  })
+  assert.match(result.html, /width="360"/)
+  assert.match(result.html, /width:360px!important;max-width:100%!important;height:auto!important;/)
+})
+
+test('combines standalone image limits with per-image widths and keeps diagram sizing', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'wechat-width-limits-'))
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'image.png')
+  await sharp({ create: { width: 800, height: 400, channels: 3, background: '#fff' } }).png().toFile(file)
+  const options = { articleDir: dir, outputDir: path.join(dir, 'preview'), dryRun: true, inlineImageMaxWidth: 640 }
+  const html = '<p><img src="./image.png"></p>'
+  const preview = async (width) => (await processHtmlImages(html, {
+    ...options, imageWidths: { './image.png': width }
+  })).html
+  assert.match(await preview(), /max-width:640px!important.*width="640"/)
+  assert.match(await preview(700), /max-width:640px!important.*width="640"/)
+  assert.match(await preview(360), /max-width:360px!important.*width="360"/)
+  const diagram = await processHtmlImages('<p><img src="./image.png" data-type="mermaid"></p>', {
+    ...options, inlineImageMaxWidth: 200
+  })
+  assert.match(diagram.html, /width="540"/)
+  await assert.rejects(processHtmlImages(html, { ...options, inlineImageMaxWidth: -1 }), /inline_image_max_width/)
+})
 
 test('keeps Mermaid diagrams mobile-friendly without enlarging tall diagrams on desktop', () => {
   assert.equal(mermaidDisplayWidth(1600, 300), 540)

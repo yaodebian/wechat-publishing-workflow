@@ -37,6 +37,8 @@ export async function readArticle(articlePath, defaults = {}) {
     content,
     author: parsed.data.author ?? defaults.author ?? '',
     digest,
+    imageWidths: parsed.data.image_widths || {},
+    inlineImageMaxWidth: parsed.data.inline_image_max_width,
     cover: parsed.data.cover,
     template: parsed.data.template,
     sourceUrl: parsed.data.source_url ?? parsed.data.sourceUrl ?? defaults.sourceUrl ?? '',

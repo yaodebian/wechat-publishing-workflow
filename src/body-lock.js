@@ -13,6 +13,10 @@ export const proseSource = (body) => body.replace(/(^|\n)!\[[^\]\n]*\]\([^\n]+\)
 export function readingText(html) {
   const $ = load(html)
   $('script,style').remove()
+  // Generated list bullets represent Markdown formatting, not supplied prose.
+  $('span[data-list-marker="true"]').each((_, node) => {
+    if ($(node).text().trim() === '•') $(node).remove()
+  })
   return $('body').text().replace(/[\s\u200b]+/gu, '')
 }
 function renderedSnapshotText(snapshot) {
